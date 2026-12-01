@@ -1,4 +1,4 @@
-# 20261126 Kirby
+# 20261201 Kirby
 # shellcheck shell=bash disable=SC1090,SC1091,SC2009
 
 ##################################################
@@ -1427,60 +1427,70 @@ then
     function patchdnf()
     {
         mkbanner "patchdnf" '#' yellow
+        local -a asroot=(sudo)
         if ! command -v dnf >/dev/null 2>&1
         then
             echo "FAIL: dnf not found"
             return 1
         fi
+        (( EUID == 0 )) && asroot=()
         if uname -r 2>/dev/null |grep -qi amzn
         then
-            dnf --refresh update -y --releasever=latest
+            "${asroot[@]}" dnf --refresh update -y --releasever=latest
         else
-            dnf --refresh update -y
+            "${asroot[@]}" dnf --refresh update -y
         fi
-        command -v rpmconf >/dev/null 2>&1 || dnf install -y rpmconf
-        rpmconf -a
-        dnf needs-restarting
+        command -v rpmconf >/dev/null 2>&1 || "${asroot[@]}" dnf install -y rpmconf
+        "${asroot[@]}" rpmconf -a
+        # As root, so it sees every user's processes
+        "${asroot[@]}" dnf needs-restarting
     }
 
     ##
     function patchapt()
     {
         mkbanner "patchapt" '#' yellow
+        local -a asroot=(sudo) aptget
         if ! command -v apt >/dev/null 2>&1
         then
             echo "FAIL: apt not found"
             return 1
         fi
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get update -y
-        apt-get -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" dist-upgrade -y
-        apt-get update -y
-        apt-get -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade -y
-        apt-get update -y
-        apt-get -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" auto-remove -y
-        apt-get -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" autoremove -y
-        apt-get -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" clean -y
-        apt-file update
+        (( EUID == 0 )) && asroot=()
+        # env, not export: sudo drops the caller's environment, and this way
+        # the setting doesn't stay behind in the shell
+        aptget=("${asroot[@]}" env DEBIAN_FRONTEND=noninteractive apt-get
+            -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold")
+        "${aptget[@]}" update -y
+        "${aptget[@]}" dist-upgrade -y
+        "${aptget[@]}" update -y
+        "${aptget[@]}" upgrade -y
+        "${aptget[@]}" update -y
+        "${aptget[@]}" auto-remove -y
+        "${aptget[@]}" autoremove -y
+        "${aptget[@]}" clean -y
+        command -v apt-file >/dev/null 2>&1 && "${asroot[@]}" apt-file update
         systemctl --failed
-}
+    }
 
     ##
     function patchapk()
     {
         mkbanner "patchapk" '#' yellow
+        local -a asroot=(sudo)
         if ! command -v apk >/dev/null 2>&1
         then
             echo "FAIL: apk not found"
             return 1
         fi
-        apk update || return
-        apk upgrade
+        (( EUID == 0 )) && asroot=()
+        "${asroot[@]}" apk update || return
+        "${asroot[@]}" apk upgrade
     }
 
     ##
     # Homebrew on Linux. Homebrew refuses to run as root, so when run by root
-    # (as mynixpatchall is) it runs as the user who owns the Homebrew folder.
+    # or another user it runs as the user who owns the Homebrew folder.
     function patchlinuxbrew()
     {
         mkbanner "patchlinuxbrew" '#' yellow
@@ -1846,7 +1856,8 @@ MaxAttempts       5
 CompressLocalDatabase no
 EOF
     fi
-    perl -pi -e 's/^Example//' "$conf"
+    # The config is root's, in a folder only root can write
+    grep -q '^Example' "$conf" && "${asroot[@]}" perl -pi -e 's/^Example//' "$conf"
     if grep -q '^Example' "$conf"
     then
         echo "FAIL: comment out the Example line in $conf"
@@ -1953,14 +1964,30 @@ function mynixpatchall()
     local os pm
     os="$(uname -s 2>/dev/null)"
 
+    # Run as root, or as a user with sudo: each step runs its root commands
+    # through sudo, and patchmods and myunixclam then work on that user's own
+    # modules and files rather than root's. Ask for the password now, not
+    # partway through a step. (Haiku has a single user, and no sudo.)
     case "$os" in
-        Linux)
-            # patchapt, patchdnf and patchapk don't use sudo
+        Linux|FreeBSD|OpenBSD|NetBSD|SunOS)
             if (( EUID != 0 ))
             then
-                echo "FAIL: run as root (sudo -i), then mynixpatchall"
-                return 1
+                if ! command -v sudo >/dev/null 2>&1
+                then
+                    echo "FAIL: sudo isn't installed: run as root, or install and set up sudo"
+                    return 1
+                fi
+                if ! sudo -v
+                then
+                    echo "FAIL: sudo didn't work: run as root, or as a user with sudo"
+                    return 1
+                fi
             fi
+            ;;
+    esac
+
+    case "$os" in
+        Linux)
             for pm in apt dnf apk ''
             do
                 [[ -n "$pm" ]] && command -v "$pm" >/dev/null 2>&1 && break
