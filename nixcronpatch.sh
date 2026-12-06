@@ -1,4 +1,7 @@
 #!/bin/sh
+# 20261206
+
+
 # Installs the OS's package updates, unattended, from root's crontab. Covers
 # the OSes mynixpatchall in .bashrc patches, with the same commands made
 # non-interactive:
@@ -32,7 +35,10 @@ rand=$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d ' \n')
 case "$rand" in
     ''|*[!0-9]*) rand=$(awk 'BEGIN { srand(); print int(rand() * 2147483647) }') ;;
 esac
-mysleep=$((rand % 28800))
+# OpenBSD's od pads with zeros, and its sh (ksh) reads a leading 0 as octal,
+# so "0382068549" is a bad number there
+rand=${rand#"${rand%%[!0]*}"}
+mysleep=$((${rand:-0} % 28800))
 echo "sleeping $mysleep"
 sleep "$mysleep"
 
