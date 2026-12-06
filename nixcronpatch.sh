@@ -135,7 +135,20 @@ case "$os" in
     NetBSD)
         killstale pkgin pkg_add
         pkgin -y update || fail=1
-        pkgin -y upgrade || fail=1
+        # After upgrading itself or pkg_install, pkgin stops with "Package
+        # tools were upgraded.  Re-run "pkgin upgrade" to complete the
+        # upgrade."  So run it again (at most 3 times in all).
+        n=0
+        while :
+        do
+            n=$((n + 1))
+            out=$(pkgin -y upgrade 2>&1) || fail=1
+            printf '%s\n' "$out"
+            case "$out" in
+                *'Package tools were upgraded'*) [ "$n" -lt 3 ] && continue ;;
+            esac
+            break
+        done
         # -y doesn't apply to autoremove, so answer its prompt here
         yes | pkgin autoremove
         pkgin clean

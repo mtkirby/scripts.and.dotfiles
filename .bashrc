@@ -1383,7 +1383,23 @@ function patchpkgin()
     fi
     (( EUID == 0 )) && asroot=()
     "${asroot[@]}" "$pkgin" -y update || return
-    "${asroot[@]}" "$pkgin" -y upgrade || return
+    # After upgrading itself or pkg_install, pkgin stops with "Package tools
+    # were upgraded.  Re-run "pkgin upgrade" to complete the upgrade."  So run
+    # it again (at most 3 times in all).
+    local out pass rc
+    out="$(mktemp)" || return
+    for pass in 1 2 3
+    do
+        "${asroot[@]}" "$pkgin" -y upgrade 2>&1 |tee "$out"
+        rc=${PIPESTATUS[0]}
+        if (( rc != 0 ))
+        then
+            rm -f "$out"
+            return "$rc"
+        fi
+        grep -q 'Package tools were upgraded' "$out" || break
+    done
+    rm -f "$out"
     # -y doesn't apply to autoremove, so answer its prompt here
     yes | "${asroot[@]}" "$pkgin" autoremove
     "${asroot[@]}" "$pkgin" clean
