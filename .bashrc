@@ -1,4 +1,4 @@
-# 20261201 Kirby
+# 20261206 Kirby
 # shellcheck shell=bash disable=SC1090,SC1091,SC2009
 
 ##################################################
@@ -195,10 +195,13 @@ shopt -s checkjobs >/dev/null 2>&1
 ##################################################
 # ALIASES
 ##################################################
+# FreeBSD's grep says "BSD grep, GNU compatible", and takes these too. No
+# space at the end: that would alias-expand the next word, the pattern, so
+# "grep free file" ran the free alias's command line
 if grep --version 2>&1 |grep -q GNU
 then
-    alias grep='grep --color=auto -a '
-    alias egrep='grep -E --color=auto -a '
+    alias grep='grep --color=auto -a'
+    alias egrep='grep -E --color=auto -a'
 fi
 
 if cp --help -v >/dev/null 2>&1 \
@@ -247,8 +250,8 @@ else
     alias ls='ls -FA'
 fi
 alias dusk='du -sk * |sort -k1 -n'
-alias myltrace='ltrace -Sif '
-alias mystrace='strace -yy -s 1024 -a 80 -f -v -y '
+alias myltrace='ltrace -Sif'
+alias mystrace='strace -yy -s 1024 -a 80 -f -v -y'
 
 alias ifsd="export IFS=$' \t\n'"
 alias ifsn="export IFS=$'\n'"
@@ -271,8 +274,8 @@ alias sc='systemctl -l --no-pager'
 alias jc='journalctl -xa --no-pager'
 alias s='sudo'
 alias si='sudo -i'
-alias tidyperl='perltidy -ce -l=240 '
-alias zrm='scrub -S -pfillzero -f '
+alias tidyperl='perltidy -ce -l=240'
+alias zrm='scrub -S -pfillzero -f'
 command -v vim >/dev/null 2>&1 && alias vi=vim
 
 command -v rdap >/dev/null 2>&1 && alias whois='rdap'
@@ -1386,9 +1389,9 @@ function patchpkgin()
     # After upgrading itself or pkg_install, pkgin stops with "Package tools
     # were upgraded.  Re-run "pkgin upgrade" to complete the upgrade."  So run
     # it again (at most 3 times in all).
-    local out pass rc
+    local out rc
     out="$(mktemp)" || return
-    for pass in 1 2 3
+    for _ in 1 2 3
     do
         "${asroot[@]}" "$pkgin" -y upgrade 2>&1 |tee "$out"
         rc=${PIPESTATUS[0]}
@@ -4113,7 +4116,51 @@ fi
 ##################################################
 if uname -s 2>/dev/null|grep -q BSD
 then
-    alias free="top -d1 |grep -E '^Mem:|^Memory:'|head -1"
+    ##
+    # Like the Mac free(), in GiB: top's memory line has no total (FreeBSD's).
+    # Cache is inactive pages, available is free + inactive, and used is the
+    # rest (active, wired, laundry, buffers).
+    unalias free 2>/dev/null
+    function free()
+    {
+        local total pages swap
+        # NetBSD's 64-bit total is hw.physmem64; FreeBSD's and OpenBSD's is
+        # hw.physmem. OpenBSD's sysctl exits 0 on unknown names, so test the
+        # output, not the status
+        total="$(sysctl -n hw.physmem64 2>/dev/null)"
+        [[ -n "$total" ]] || total="$(sysctl -n hw.physmem 2>/dev/null)"
+        # "bytes-per-page free-pages inactive-pages"
+        if [[ "$(uname -s)" == FreeBSD ]]
+        then
+            pages="$(sysctl -n hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count 2>/dev/null |
+                awk '{ v[NR] = $1 } END { print v[1], v[2], v[3] }')"
+        else
+            pages="$(vmstat -s 2>/dev/null | awk '
+                /bytes per page/ { ps = $1 } /pages free$/ { f = $1 } /pages inactive$/ { i = $1 }
+                END { print ps, f, i }')"
+        fi
+        # FreeBSD prints "Total: 2097152 0", OpenBSD and NetBSD print
+        # "total: 2097152 1K-blocks allocated, 0 used, 2097152 available"
+        swap="$(swapctl -sk 2>/dev/null | awk '
+            tolower($1) == "total:" { u = ($3 ~ /^[0-9]+$/) ? $3 : $5; print $2, u }')"
+        if [[ -z "$total" ]]
+        then
+            echo "FAIL: can't read the memory size from sysctl"
+            return 1
+        fi
+
+        awk -v total="$total" -v pages="$pages" -v swap="$swap" 'BEGIN {
+            gb = 1024 ^ 3
+            split(pages, p, " "); split(swap, s, " ")
+            fr = p[2] * p[1]; cache = p[3] * p[1]; avail = fr + cache
+            used = total - avail; if (used < 0) used = 0
+            st = s[1] * 1024; su = s[2] * 1024
+            printf "%-6s %11s %11s %11s %11s %11s\n", "", "total", "used", "free", "cache", "available"
+            printf "%-6s %10.2fG %10.2fG %10.2fG %10.2fG %10.2fG\n", "Mem:", \
+                total/gb, used/gb, fr/gb, cache/gb, avail/gb
+            printf "%-6s %10.2fG %10.2fG %10.2fG\n", "Swap:", st/gb, su/gb, (st - su)/gb
+        }'
+    }
 
     ##
     # Functions, not aliases, so mynixpatchall can call them
