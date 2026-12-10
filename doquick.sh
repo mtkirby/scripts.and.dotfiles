@@ -15,6 +15,8 @@ done
 
 name="$(basename `pwd`)"
 ~/scripts/concat.prep.sh
-~/scripts/concat.sh . "${name}.mkv" && mv "${name}.mkv" ../ && ls -lh ../"${name}.mkv"
+~/scripts/concat.sh . ../"${name}.mkv" && ls -lh ../"${name}.mkv"
+cd ..
+ls -ldh "${name}"*
 
 false
