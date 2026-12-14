@@ -38,6 +38,7 @@ link()
 
 for file in \
     .bashrc \
+    .bash_env \
     .gitconfig \
     .psqlrc \
     .screenrc \
