@@ -2,6 +2,7 @@
 # shellcheck shell=bash disable=SC1090,SC1091,SC2009
 
 if [[ -e ~/.bash_env ]]
+then
     . ~/.bash_env
 else
     echo "FAILURE: no ~/.bash_env found"
@@ -492,8 +493,6 @@ alias pipi="pip install -r requirements.txt"
 alias pdb="python -m pdb"
 # debug in VS: debugpy --listen 5678 myscript.py
 alias debugpy="python -m debugpy"
-
-fi # end of interactive setup
 
 ##################################################
 
