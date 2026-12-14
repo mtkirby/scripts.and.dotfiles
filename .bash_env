@@ -4,7 +4,7 @@
 
 if [[ ! $- == *i* ]]
 then
-    export COLUMNS=120
+    export COLUMNS=80
 fi
 
 
