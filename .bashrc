@@ -1,4 +1,4 @@
-# 20261214 Kirby
+# 20261218 Kirby
 # shellcheck shell=bash disable=SC1090,SC1091,SC2009
 
 
@@ -90,7 +90,8 @@ export USER=${USER:-$LOGNAME}
 if [[ "$USER" == "root" ]] \
 || [[ "$USER" == "Administrator" ]]
 then
-    umask 022
+    #umask 022
+    umask 077
 else
     umask 077
 fi
@@ -197,6 +198,26 @@ alias tidyperl='perltidy -ce -l=240'
 alias zrm='scrub -S -pfillzero -f'
 command -v vim >/dev/null 2>&1 && alias vi=vim
 command -v rdap >/dev/null 2>&1 && alias whois='rdap'
+
+##################################################
+function mynmap
+{
+    local tmpd=$(mktemp -d)
+    local mydate=$(date +'%Y%m%d%H%M')
+    mkbanner "Report in ${tmpd}" "=" yellow
+    nmap -vvv -O -R -T4 -Pn --open \
+        --script-timeout 30s \
+        -sT -sU -pU:53,111,161,443,500,4500,1194,51820,T:0-65535 \
+        -sV --version-all \
+        --script "(safe or info or external or discovery) and not broadcast" \
+        --stats-every 1m \
+        -oN ${tmpd}/nmap-${mydate}.nmap \
+        -oG ${tmpd}/nmap-${mydate}.ngrep \
+        -oX ${tmpd}/nmap-${mydate}.xml \
+        "$@"
+    cat ${tmpd}/nmap-${mydate}.nmap
+    mkbanner "Report in ${tmpd}" "=" yellow
+}
 
 ##################################################
 # Usage: mkbanner [text] [char] [color]
