@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    VERSION 2026-11-21
+    VERSION 2026-12-26
 
     Keeps a Windows 11 PC used by non-technical person who is a target of scams
     and malware. Task Scheduler runs it every day at 20:00 (full virus scans
@@ -1080,20 +1080,34 @@ function Invoke-InEachUserHive {
             continue
         }
         $mount = if ($p.Sid) { "CIS_$($p.Sid)" } else { 'CIS_Default' }
-        reg.exe load "HKU\$mount" $hive | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Fail "[Users] Couldn't load $label's registry ($hive); its settings weren't applied"
-            continue
+        # Still loaded from an earlier step whose unload failed: use it as it is
+        if (-not (Test-Path "Registry::HKEY_USERS\$mount")) {
+            reg.exe load "HKU\$mount" $hive | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Fail "[Users] Couldn't load $label's registry ($hive); its settings weren't applied"
+                continue
+            }
         }
         try {
             & $Action "Registry::HKEY_USERS\$mount" $label
         } finally {
-            # PowerShell's open registry handles must be released before unloading
-            [gc]::Collect()
-            [gc]::WaitForPendingFinalizers()
-            reg.exe unload "HKU\$mount" | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-                Write-Fail "[Users] Couldn't unload $label's registry; Windows unloads it at restart"
+            # PowerShell's open registry keys must be closed before unloading
+            # (finalizers close them), and another program, such as antivirus
+            # scanning the newly loaded hive, can hold it for a moment: try a
+            # few times. Through cmd, so a failed try's "ERROR: Access is
+            # denied." stays off the screen (2>&1 on reg.exe would throw in a
+            # step that sets $ErrorActionPreference to Stop)
+            $unloaded = $false
+            for ($try = 1; $try -le 5 -and -not $unloaded; $try++) {
+                if ($try -gt 1) { Start-Sleep -Seconds 1 }
+                [gc]::Collect()
+                [gc]::WaitForPendingFinalizers()
+                [gc]::Collect()
+                cmd.exe /d /c "reg.exe unload `"HKU\$mount`" >nul 2>&1"
+                $unloaded = ($LASTEXITCODE -eq 0)
+            }
+            if (-not $unloaded) {
+                Write-Fail "[Users] Couldn't unload $label's registry (HKU\$mount); Windows unloads it at restart"
             }
         }
     }
