@@ -301,6 +301,9 @@ $script:Notes = [System.Collections.Generic.List[string]]::new()
 # Real reasons a restart would finish something this run changed, or that
 # Windows is already waiting on. Empty on a clean run: no popup, no nag.
 $script:RestartReasons = [System.Collections.Generic.List[string]]::new()
+# Set by the coreisolation step when it reports memory integrity not running,
+# so winmodcheck doesn't report it a second time
+$script:HvciReported = $false
 # Set by the protectionhistory step, opened in Notepad at the very end
 $script:HistoryFile = $null
 # Set by the statusfile step. Written every run; not opened.
@@ -3317,6 +3320,51 @@ function Enable-Dep {
 #   - LSA protection blocks unsigned add-ins to Windows sign-in, such as some
 #     smart card or older VPN tools.
 # ---------------------------------------------------------------
+# Why memory integrity isn't running, from Win32_DeviceGuard ($Info). Used by
+# coreisolation and winmodcheck. VirtualizationBasedSecurityStatus: 0 = VBS
+# isn't enabled, 1 = enabled but not running (so neither is memory integrity,
+# which runs in it), 2 = running. Required/AvailableSecurityProperties number
+# what VBS needs and what the PC has, as below.
+function Get-HvciReason {
+    param([Parameter(Mandatory)]$Info)
+    # bcdedit's 2>$null would throw where the caller set Stop
+    $ErrorActionPreference = 'SilentlyContinue'
+    $vbs = [int]$Info.VirtualizationBasedSecurityStatus
+    if ($vbs -eq 0) {
+        $policy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard'
+        if ($policy -and $policy.PSObject.Properties['EnableVirtualizationBasedSecurity'] -and
+                "$($policy.EnableVirtualizationBasedSecurity)" -eq '0') {
+            return 'virtualization-based security (VBS), which it runs in, is turned off by a policy (HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard, EnableVirtualizationBasedSecurity = 0)'
+        }
+        return 'virtualization-based security (VBS), which it runs in, is off; if it was turned on since the last restart, it starts at the next one'
+    }
+    if ($vbs -eq 1) {
+        $notStarted = 'virtualization-based security (VBS), which it runs in, is on but didn''t start'
+        $names = @{ 1 = 'hypervisor support'; 2 = 'Secure Boot'; 3 = 'DMA protection'; 4 = 'Secure Memory Overwrite'
+            5 = 'NX protection'; 6 = 'SMM mitigations'; 7 = 'MBEC/GMET' }
+        $avail = @($Info.AvailableSecurityProperties | ForEach-Object { [int]$_ })
+        $missing = @($Info.RequiredSecurityProperties | ForEach-Object { [int]$_ } |
+            Where-Object { $_ -gt 0 -and $avail -notcontains $_ } | ForEach-Object { $names[$_] })
+        if ($missing.Count) {
+            return "${notStarted}: it's set to need $($missing -join ', '), which this PC doesn't have (DeviceGuard's RequirePlatformSecurityFeatures, or a policy)"
+        }
+        $cs = Get-CimInstance -ClassName Win32_ComputerSystem
+        if ($cs -and $cs.PSObject.Properties['HypervisorPresent'] -and -not $cs.HypervisorPresent) {
+            $bcd = bcdedit /enum '{current}' 2>$null
+            if ($bcd -match '^hypervisorlaunchtype\s+Off') {
+                return "${notStarted}: the Windows hypervisor is turned off in the boot settings (often by VirtualBox, VMware or an Android emulator's setup). As Administrator: bcdedit /set hypervisorlaunchtype auto, then restart"
+            }
+            # Only meaningful while the hypervisor isn't running, as here
+            if (@(Get-CimInstance -ClassName Win32_Processor | Where-Object {
+                        $_.PSObject.Properties['VirtualizationFirmwareEnabled'] -and -not $_.VirtualizationFirmwareEnabled }).Count) {
+                return "${notStarted}: virtualization (Intel VT-x / AMD SVM) is off in the PC's firmware (BIOS/UEFI) settings"
+            }
+        }
+        return "${notStarted}; msinfo32's System Summary shows what it's missing"
+    }
+    'an incompatible driver may be stopping it; see Windows Security > Device security > Core isolation details'
+}
+
 function Set-CoreIsolation {
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
@@ -3361,17 +3409,12 @@ function Set-CoreIsolation {
         return
     }
     $running = @($dgInfo.SecurityServicesRunning | ForEach-Object { [int]$_ })
-    $vbs = [int]$dgInfo.VirtualizationBasedSecurityStatus
 
     if ($running -contains 2) {
         Write-Host "  [Core isolation] Memory integrity: running" -ForegroundColor Green
     } elseif (-not $changed.Contains('Memory integrity')) {
-        $why = if ($vbs -eq 0) {
-            'virtualization-based security is off; turn on virtualization (Intel VT-x / AMD SVM) in the PC''s firmware settings'
-        } else {
-            'an incompatible driver may be stopping it; see Windows Security > Device security > Core isolation details'
-        }
-        Write-Fail "[Core isolation] Memory integrity is set but not running after a restart: $why"
+        Write-Fail "[Core isolation] Memory integrity is set but not running: $(Get-HvciReason $dgInfo)"
+        $script:HvciReported = $true
     }
 
     if ($running -contains 5) {
@@ -5582,8 +5625,10 @@ function Test-DriverSignature {
     }
     $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard
     if ($dg -and $dg.SecurityServicesRunning -notcontains 2) {
-        if ($dg.SecurityServicesConfigured -contains 2) {
-            Alert 'Memory Integrity (HVCI) is configured but not running'
+        if ($script:HvciReported) {
+            Note 'Memory Integrity (HVCI) is configured but not running (see the coreisolation step)'
+        } elseif ($dg.SecurityServicesConfigured -contains 2) {
+            Alert "Memory Integrity (HVCI) is configured but not running: $(Get-HvciReason $dg)"
         } else {
             Note 'Memory Integrity (HVCI) is off'
         }
