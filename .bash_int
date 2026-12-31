@@ -1,4 +1,4 @@
-# 20261214 Kirby
+# 20261231 Kirby
 # shellcheck shell=bash disable=SC1090,SC1091,SC2009
 
 ##################################################
@@ -2256,8 +2256,10 @@ function mysysinfo()
         up="${up%,*load*}"
     fi
 
+    # uname -n, not $HOSTNAME: bash keeps a HOSTNAME it inherits, so a shell
+    # in a container entered with the host's environment shows the host's
     info=(
-        Host   "$HOSTNAME"
+        Host   "$(uname -n 2>/dev/null || echo "$HOSTNAME")"
         User   "$USER (uid $UID)"
         OS     "$os"
         CPU    "$cpu, $ncpu cpus${cores:+ $cores}"

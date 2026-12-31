@@ -263,3 +263,13 @@ fi
 
 ##################################################
 true
+
+# Added by LM Studio CLI (lms)
+export PATH="$PATH:/Users/mkirby/.lmstudio/bin"
+# End of LM Studio CLI section
+
+
+# Added by LM Studio CLI (lms)
+export PATH="$PATH:/Users/mkirby/.lmstudio/bin"
+# End of LM Studio CLI section
+
